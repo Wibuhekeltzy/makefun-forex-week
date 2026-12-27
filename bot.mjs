@@ -133,6 +133,33 @@ try {
 const today = new Date().toISOString().slice(0, 10);
 let gross = 0;
 
+// Belt and braces on market hours: even if the venue list still says
+// tradable, never send into the 4:55-5:15pm New York rollover pause
+// or the Thursday 5pm to Sunday 5pm New York close (which covers
+// New Year's Day this race). Refused orders do not count as fills,
+// but they burn sequence numbers for nothing.
+function nyMarketShut(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York", weekday: "short",
+    hour: "numeric", minute: "numeric", hour12: false,
+  }).formatToParts(now);
+  const get = (t) => parts.find((p) => p.type === t)?.value;
+  const day = get("weekday");
+  const mins = Number(get("hour")) * 60 + Number(get("minute"));
+  const nyDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York", month: "2-digit", day: "2-digit",
+  }).format(now);
+  if (nyDate === "01-01") return "New Year's Day close";
+  if (day === "Thu" && mins >= 17 * 60 && nyDate === "12-31") return "New Year close";
+  if (mins >= 16 * 60 + 55 && mins < 17 * 60 + 15) return "rollover pause";
+  if (day === "Sat") return "weekend close";
+  if (day === "Fri" && mins >= 17 * 60) return "weekend close";
+  if (day === "Sun" && mins < 17 * 60) return "weekend close";
+  return null;
+}
+const shut = nyMarketShut();
+if (shut) console.log(`New York market shut (${shut}); no orders this tick`);
+
 for (const { symbol, frac } of TARGETS) {
   const price = Number(mids[symbol]);
   if (!(price > 0)) { console.log(`${symbol} no price, skipped`); continue; }
@@ -142,6 +169,7 @@ for (const { symbol, frac } of TARGETS) {
   const value = qty * unit;
   gross += Math.abs(value);
   const target = equity * frac;
+  if (shut) { console.log(`${symbol} market shut, skipped`); continue; }
   if (tradable && tradable.get(symbol) === false) {
     console.log(`${symbol} not tradable now (market shut), skipped`);
     continue;
